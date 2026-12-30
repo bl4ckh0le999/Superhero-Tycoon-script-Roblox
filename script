@@ -23,6 +23,8 @@ local CFG = {
     killSide  = 0.45,
     toolGap   = 0.07,
     sweepRate = 0.5,
+    pullRate  = 0.1,
+    pullRange = 45,
 }
 
 local TOOL_POSITIONS = {
@@ -92,6 +94,7 @@ local COSTUMES = {
     {Name = "Spiderman",       Pos = Vector3.new(7,33,209),    Col = Color3.fromRGB(200,40,50)},
     {Name = "Ant-Man",         Pos = Vector3.new(128,32,167),  Col = Color3.fromRGB(180,40,60)},
     {Name = "Captain America", Pos = Vector3.new(193,32,-68),  Col = Color3.fromRGB(60,90,200)},
+    {Name = "Superman",        Pos = Vector3.new(-121,32,-169),Col = Color3.fromRGB(30,60,180)},
 }
 
 ---------------------------------------------------------------------
@@ -189,6 +192,8 @@ local mixedThread
 local collecting = false
 local fasterMoney = false
 local moneyThread
+local pulling = false
+local pullThread
 local startMixed, stopMixed, collectAll, notify, selectTab
 local statusLbl
 local flashbackOn, deathPos, autoCollectDeath = false, false, false
@@ -346,6 +351,55 @@ end
 local function stopFasterMoney()
     fasterMoney = false
     if moneyThread then task.cancel(moneyThread) moneyThread = nil end
+end
+
+---------------------------------------------------------------------
+-- LOCAL PART PULL
+---------------------------------------------------------------------
+local function pullNearby()
+    local hrp = getHRP()
+    local char = getChar()
+    if not hrp or not char then return 0 end
+
+    local params = OverlapParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = { char }
+    params.MaxParts = 200
+
+    local parts = workspace:GetPartBoundsInRadius(hrp.Position, CFG.pullRange, params)
+    local origin = hrp.Position - Vector3.new(0, 7, 0)
+    local n = 0
+
+    for _, p in ipairs(parts) do
+        if not p.Anchored and p.Parent then
+            local model = p:FindFirstAncestorOfClass("Model")
+            local isCharacter = model and model:FindFirstChildOfClass("Humanoid")
+            if not isCharacter then
+                p.CFrame = CFrame.new(origin + Vector3.new(
+                    (n % 5) * 1.6, 0, (math.floor(n / 5) % 5) * 1.6
+                ))
+                p.AssemblyLinearVelocity = Vector3.zero
+                n += 1
+            end
+        end
+    end
+    return n
+end
+
+local function startPull()
+    if pullThread then return end
+    pullThread = task.spawn(function()
+        while pulling do
+            local n = pullNearby()
+            statusLbl.Text = ("Pulling parts: %d"):format(n)
+            task.wait(CFG.pullRate)
+        end
+    end)
+end
+
+local function stopPull()
+    pulling = false
+    if pullThread then task.cancel(pullThread) pullThread = nil end
 end
 
 ---------------------------------------------------------------------
@@ -772,13 +826,29 @@ end
 local targetBox
 
 do
-    sectionLabel(mainPage, "Tools", 1)
-    local collectBtn = makeButton(mainPage, "Collect all tools", 2, 36)
+    -- Tycoon at the very top
+    sectionLabel(mainPage, "Tycoon", 1)
 
-    sectionLabel(mainPage, "Aura (if available)", 3)
+    local skipBtn = makeButton(mainPage, "Skip character and tutorial", 2, 34)
+    local doorBtn = makeButton(mainPage, "Delete laser doors", 3, 34)
+
+    makeToggle(mainPage, "Faster money generation (beta)", false, 4, function(on)
+        fasterMoney = on
+        if on then startFasterMoney() else stopFasterMoney() end
+    end)
+
+    sectionLabel(mainPage, "Tools", 5)
+    local collectBtn = makeButton(mainPage, "Collect all tools", 6, 36)
+
+    makeToggle(mainPage, "Remove Unanchored Parts", false, 7, function(on)
+        pulling = on
+        if on then startPull() else stopPull() end
+    end)
+
+    sectionLabel(mainPage, "Aura (if available)", 8)
 
     local grid = new("Frame", {Parent = mainPage, Size = UDim2.new(1, 0, 0, 76),
-        BackgroundTransparency = 1, LayoutOrder = 4})
+        BackgroundTransparency = 1, LayoutOrder = 9})
     new("UIGridLayout", {Parent = grid, CellSize = UDim2.new(0.2, -5, 0, 34),
         CellPadding = UDim2.fromOffset(6, 6), SortOrder = Enum.SortOrder.LayoutOrder})
 
@@ -805,14 +875,14 @@ do
         end)
     end
 
-    makeToggle(mainPage, "Mixed Aura (beta)", false, 5, function(on)
+    makeToggle(mainPage, "Mixed Aura (beta)", false, 10, function(on)
         if on then startMixed() else stopMixed() end
     end)
 
-    sectionLabel(mainPage, "Hero costumes (if available)", 6)
+    sectionLabel(mainPage, "Hero costumes (if available)", 11)
 
     local cGrid = new("Frame", {Parent = mainPage, Size = UDim2.new(1, 0, 0, 74),
-        BackgroundTransparency = 1, LayoutOrder = 7})
+        BackgroundTransparency = 1, LayoutOrder = 12})
     new("UIGridLayout", {Parent = cGrid, CellSize = UDim2.new(0.5, -3, 0, 34),
         CellPadding = UDim2.fromOffset(6, 6), SortOrder = Enum.SortOrder.LayoutOrder})
 
@@ -839,17 +909,7 @@ do
         end)
     end
 
-    sectionLabel(mainPage, "Tycoon", 8)
-
-    local skipBtn = makeButton(mainPage, "Skip character and tutorial", 9, 34)
-    local doorBtn = makeButton(mainPage, "Delete laser doors", 10, 34)
-
-    makeToggle(mainPage, "Faster money generation (beta)", false, 11, function(on)
-        fasterMoney = on
-        if on then startFasterMoney() else stopFasterMoney() end
-    end)
-
-    sectionLabel(mainPage, "Combat", 12)
+    sectionLabel(mainPage, "Combat", 13)
 
     targetBox = new("TextBox", {
         Parent = mainPage,
@@ -858,7 +918,7 @@ do
         BorderSizePixel = 0,
         Font = Enum.Font.Gotham, TextSize = 12, TextColor3 = C.text,
         PlaceholderText = "Target username (partial works)…", PlaceholderColor3 = C.dim,
-        Text = "", ClearTextOnFocus = false, LayoutOrder = 13,
+        Text = "", ClearTextOnFocus = false, LayoutOrder = 14,
     })
     round(targetBox, 7); stroke(targetBox, C.stroke, 0.55)
     local boxStroke = targetBox:FindFirstChildOfClass("UIStroke")
@@ -869,23 +929,24 @@ do
         TweenService:Create(boxStroke, EASE, {Color = C.stroke, Transparency = 0.55}):Play()
     end)
 
-    local killBtn = makeButton(mainPage, "Kill player (requires tool)", 14, 34)
+    local killBtn = makeButton(mainPage, "Kill player (requires tool)", 15, 34)
+    local flingBtn = makeButton(mainPage, "Fling player", 16, 34)
 
-    sectionLabel(mainPage, "Misc", 15)
+    sectionLabel(mainPage, "Misc", 17)
 
-    makeToggle(mainPage, "Flashback (return to death spot)", false, 16, function(on)
+    makeToggle(mainPage, "Flashback (return to death spot)", false, 18, function(on)
         flashbackOn = on
         if not on then deathPos = nil end
     end)
 
-    makeToggle(mainPage, "Auto Collect Tools After Death", false, 17, function(on)
+    makeToggle(mainPage, "Auto Collect Tools After Death", false, 19, function(on)
         autoCollectDeath = on
     end)
 
     statusLbl = new("TextLabel", {
         Parent = mainPage, Size = UDim2.new(1, 0, 0, 14), BackgroundTransparency = 1,
         Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = C.dim,
-        TextXAlignment = Enum.TextXAlignment.Left, Text = "Idle", LayoutOrder = 18,
+        TextXAlignment = Enum.TextXAlignment.Left, Text = "Idle", LayoutOrder = 20,
     })
 
     collectAll = function()
@@ -1041,6 +1102,62 @@ do
             killing = false
         end)
     end)
+
+    -- fling player
+    local flinging = false
+    flingBtn.MouseButton1Click:Connect(function()
+        if flinging then return end
+
+        local target = findPlayer(targetBox.Text)
+        if not target then
+            notify("Player not found", 2.5)
+            return
+        end
+
+        flinging = true
+        task.spawn(function()
+            local myChar = getChar()
+            local myHrp = getHRP()
+            local tChar = target.Character
+            local tHrp = tChar and tChar:FindFirstChild("HumanoidRootPart")
+            if not myChar or not myHrp or not tHrp then
+                notify("Target unavailable", 2.5)
+                flinging = false
+                return
+            end
+
+            local back = myHrp.CFrame
+            statusLbl.Text = "Flinging " .. target.Name
+
+            local tHum = tChar:FindFirstChildOfClass("Humanoid")
+            if tHum then tHum.PlatformStand = true end
+
+            -- overlap, then dump angular + linear energy into both rigs
+            for _ = 1, 8 do
+                if not tHrp.Parent or not myHrp.Parent then break end
+                myHrp.CFrame = tHrp.CFrame * CFrame.new(0, 0, 0.35)
+
+                for _, p in ipairs(tChar:GetDescendants()) do
+                    if p:IsA("BasePart") then
+                        p.AssemblyAngularVelocity = Vector3.new(1e4, 1e4, 1e4)
+                    end
+                end
+
+                tHrp.AssemblyLinearVelocity = Vector3.new(0, 400, 0)
+                myHrp.AssemblyAngularVelocity = Vector3.new(1e4, 1e4, 1e4)
+                myHrp.AssemblyLinearVelocity = Vector3.new(0, -400, 0)
+
+                frame()
+            end
+
+            task.wait(0.2)
+            if tHum then tHum.PlatformStand = false end
+            local h = getHRP()
+            if h then h.CFrame = back end
+            statusLbl.Text = "Idle"
+            flinging = false
+        end)
+    end)
 end
 
 ---------------------------------------------------------------------
@@ -1183,13 +1300,17 @@ do
         CFG.auraDelay = v / 1000
     end)
 
-    makeSlider(settingsPage, "Auto-collect interval (s)", 5, 120, CFG.autoEvery, 11, function(v)
+    makeSlider(settingsPage, "Part pull range", 10, 120, CFG.pullRange, 11, function(v)
+        CFG.pullRange = v
+    end)
+
+    makeSlider(settingsPage, "Auto-collect interval (s)", 5, 120, CFG.autoEvery, 12, function(v)
         CFG.autoEvery = v
     end)
 
-    sectionLabel(settingsPage, "Automation", 12)
+    sectionLabel(settingsPage, "Automation", 13)
 
-    makeToggle(settingsPage, "Auto-collect tools (looped)", false, 13, function(on)
+    makeToggle(settingsPage, "Auto-collect tools (looped)", false, 14, function(on)
         autoCollectOn = on
         if on then
             autoThread = task.spawn(function()
@@ -1204,7 +1325,7 @@ do
         end
     end)
 
-    makeToggle(settingsPage, "Anti-AFK", false, 14, function(on)
+    makeToggle(settingsPage, "Anti-AFK", false, 15, function(on)
         if on then
             antiAfkConn = LP.Idled:Connect(function()
                 VirtualUser:CaptureController()
@@ -1216,9 +1337,9 @@ do
         end
     end)
 
-    sectionLabel(settingsPage, "Visual", 15)
+    sectionLabel(settingsPage, "Visual", 16)
 
-    makeToggle(settingsPage, "Fullbright", false, 16, function(on)
+    makeToggle(settingsPage, "Fullbright", false, 17, function(on)
         if on then
             savedLight = {
                 Brightness = Lighting.Brightness,
@@ -1238,9 +1359,9 @@ do
         end
     end)
 
-    sectionLabel(settingsPage, "Position", 17)
+    sectionLabel(settingsPage, "Position", 18)
 
-    local saveBtn = makeButton(settingsPage, "Save current position", 18, 32)
+    local saveBtn = makeButton(settingsPage, "Save current position", 19, 32)
     saveBtn.MouseButton1Click:Connect(function()
         local hrp = getHRP()
         if not hrp then return end
@@ -1251,31 +1372,31 @@ do
         end)
     end)
 
-    local goBtn = makeButton(settingsPage, "Teleport to saved position", 19, 32)
+    local goBtn = makeButton(settingsPage, "Teleport to saved position", 20, 32)
     goBtn.MouseButton1Click:Connect(function()
         if not savedPos then return end
         task.spawn(function() tp(savedPos) end)
     end)
 
-    sectionLabel(settingsPage, "Session", 20)
+    sectionLabel(settingsPage, "Session", 21)
 
-    local resetBtn = makeButton(settingsPage, "Reset character", 21, 32)
+    local resetBtn = makeButton(settingsPage, "Reset character", 22, 32)
     resetBtn.MouseButton1Click:Connect(function()
         local hum = getHum()
         if hum then hum.Health = 0 end
     end)
 
-    local rejoinBtn = makeButton(settingsPage, "Rejoin server", 22, 32)
+    local rejoinBtn = makeButton(settingsPage, "Rejoin server", 23, 32)
     rejoinBtn.MouseButton1Click:Connect(function()
         pcall(function() TeleportService:Teleport(game.PlaceId, LP) end)
     end)
 
-    local unloadBtn = makeButton(settingsPage, "Unload script", 23, 32)
+    local unloadBtn = makeButton(settingsPage, "Unload script", 24, 32)
     unloadBtn.MouseButton1Click:Connect(function()
         if noclipConn then noclipConn:Disconnect() end
         if antiAfkConn then antiAfkConn:Disconnect() end
         if autoThread then task.cancel(autoThread) end
-        stopFly(); stopMixed(); stopFasterMoney()
+        stopFly(); stopMixed(); stopFasterMoney(); stopPull()
         local hum = getHum()
         if hum then hum.WalkSpeed = 16 end
         gui:Destroy()
