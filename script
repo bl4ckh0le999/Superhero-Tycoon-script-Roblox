@@ -23,11 +23,8 @@ local CFG = {
     killSide  = 0.45,
     toolGap   = 0.07,
     sweepRate = 0.5,
-    pullRate  = 0.05,
+    pullRate  = 0.1,
     pullRange = 45,
-    pullDrop  = 13,
-    flingVel  = 140,
-    flingDist = 18,
 }
 
 local TOOL_POSITIONS = {
@@ -314,7 +311,6 @@ local function getOwnedHero()
     return nil
 end
 
--- unanchored, non-character parts only
 local function sweepDrops(dest)
     local moved = 0
     for _, p in ipairs(workspace:GetDescendants()) do
@@ -322,13 +318,13 @@ local function sweepDrops(dest)
             local model = p:FindFirstAncestorOfClass("Model")
             local isCharacter = model and model:FindFirstChildOfClass("Humanoid")
             if not isCharacter and p.Transparency < 1 then
-                p.CFrame = CFrame.new(dest + Vector3.new(
+                local off = Vector3.new(
                     (moved % 6) * 1.8,
                     math.floor(moved / 36) * 1.4,
                     (math.floor(moved / 6) % 6) * 1.8
-                ))
+                )
+                p.CFrame = CFrame.new(dest + off)
                 p.AssemblyLinearVelocity = Vector3.zero
-                p.AssemblyAngularVelocity = Vector3.zero
                 moved += 1
             end
         end
@@ -368,10 +364,10 @@ local function pullNearby()
     local params = OverlapParams.new()
     params.FilterType = Enum.RaycastFilterType.Exclude
     params.FilterDescendantsInstances = { char }
-    params.MaxParts = 250
+    params.MaxParts = 200
 
     local parts = workspace:GetPartBoundsInRadius(hrp.Position, CFG.pullRange, params)
-    local origin = hrp.Position - Vector3.new(0, CFG.pullDrop, 0)
+    local origin = hrp.Position - Vector3.new(0, 7, 0)
     local n = 0
 
     for _, p in ipairs(parts) do
@@ -383,7 +379,6 @@ local function pullNearby()
                     (n % 5) * 1.6, 0, (math.floor(n / 5) % 5) * 1.6
                 ))
                 p.AssemblyLinearVelocity = Vector3.zero
-                p.AssemblyAngularVelocity = Vector3.zero
                 n += 1
             end
         end
@@ -831,6 +826,7 @@ end
 local targetBox
 
 do
+    -- Tycoon at the very top
     sectionLabel(mainPage, "Tycoon", 1)
 
     local skipBtn = makeButton(mainPage, "Skip character and tutorial", 2, 34)
@@ -1107,7 +1103,7 @@ do
         end)
     end)
 
-    -- fling player: overlap + violent spin, watch for the target leaving
+    -- fling player
     local flinging = false
     flingBtn.MouseButton1Click:Connect(function()
         if flinging then return end
@@ -1131,47 +1127,34 @@ do
             end
 
             local back = myHrp.CFrame
-            local origin = tHrp.Position
             statusLbl.Text = "Flinging " .. target.Name
 
             local tHum = tChar:FindFirstChildOfClass("Humanoid")
             if tHum then tHum.PlatformStand = true end
 
-            local spin = Instance.new("BodyAngularVelocity")
-            spin.MaxTorque = Vector3.new(1e9, 1e9, 1e9)
-            spin.AngularVelocity = Vector3.new(0, 3e4, 0)
-            spin.Parent = myHrp
+            -- overlap, then dump angular + linear energy into both rigs
+            for _ = 1, 8 do
+                if not tHrp.Parent or not myHrp.Parent then break end
+                myHrp.CFrame = tHrp.CFrame * CFrame.new(0, 0, 0.35)
 
-            local launched = false
-            local deadline = os.clock() + 6
-
-            while os.clock() < deadline do
-                if not myHrp.Parent or not tHrp.Parent then break end
-
-                -- sit inside them and spin at an extreme rate
-                myHrp.CFrame = tHrp.CFrame * CFrame.Angles(0, math.rad(os.clock() * 25000), 0)
-                myHrp.AssemblyAngularVelocity = Vector3.new(0, 3e4, 0)
-                myHrp.AssemblyLinearVelocity = Vector3.zero
-
-                local v = tHrp.AssemblyLinearVelocity
-                if v.Magnitude > CFG.flingVel or (tHrp.Position - origin).Magnitude > CFG.flingDist then
-                    launched = true
-                    break
+                for _, p in ipairs(tChar:GetDescendants()) do
+                    if p:IsA("BasePart") then
+                        p.AssemblyAngularVelocity = Vector3.new(1e4, 1e4, 1e4)
+                    end
                 end
+
+                tHrp.AssemblyLinearVelocity = Vector3.new(0, 400, 0)
+                myHrp.AssemblyAngularVelocity = Vector3.new(1e4, 1e4, 1e4)
+                myHrp.AssemblyLinearVelocity = Vector3.new(0, -400, 0)
 
                 frame()
             end
 
-            spin:Destroy()
+            task.wait(0.2)
             if tHum then tHum.PlatformStand = false end
-
-            -- let them travel, then come home
-            task.wait(0.25)
             local h = getHRP()
             if h then h.CFrame = back end
-            statusLbl.Text = launched and "Fling successful" or "Fling attempted"
-            task.wait(1)
-            if statusLbl.Text:find("Fling") then statusLbl.Text = "Idle" end
+            statusLbl.Text = "Idle"
             flinging = false
         end)
     end)
@@ -1321,17 +1304,13 @@ do
         CFG.pullRange = v
     end)
 
-    makeSlider(settingsPage, "Part pull drop", 4, 40, CFG.pullDrop, 12, function(v)
-        CFG.pullDrop = v
-    end)
-
-    makeSlider(settingsPage, "Auto-collect interval (s)", 5, 120, CFG.autoEvery, 13, function(v)
+    makeSlider(settingsPage, "Auto-collect interval (s)", 5, 120, CFG.autoEvery, 12, function(v)
         CFG.autoEvery = v
     end)
 
-    sectionLabel(settingsPage, "Automation", 14)
+    sectionLabel(settingsPage, "Automation", 13)
 
-    makeToggle(settingsPage, "Auto-collect tools (looped)", false, 15, function(on)
+    makeToggle(settingsPage, "Auto-collect tools (looped)", false, 14, function(on)
         autoCollectOn = on
         if on then
             autoThread = task.spawn(function()
@@ -1346,7 +1325,7 @@ do
         end
     end)
 
-    makeToggle(settingsPage, "Anti-AFK", false, 16, function(on)
+    makeToggle(settingsPage, "Anti-AFK", false, 15, function(on)
         if on then
             antiAfkConn = LP.Idled:Connect(function()
                 VirtualUser:CaptureController()
@@ -1358,9 +1337,9 @@ do
         end
     end)
 
-    sectionLabel(settingsPage, "Visual", 17)
+    sectionLabel(settingsPage, "Visual", 16)
 
-    makeToggle(settingsPage, "Fullbright", false, 18, function(on)
+    makeToggle(settingsPage, "Fullbright", false, 17, function(on)
         if on then
             savedLight = {
                 Brightness = Lighting.Brightness,
@@ -1380,9 +1359,9 @@ do
         end
     end)
 
-    sectionLabel(settingsPage, "Position", 19)
+    sectionLabel(settingsPage, "Position", 18)
 
-    local saveBtn = makeButton(settingsPage, "Save current position", 20, 32)
+    local saveBtn = makeButton(settingsPage, "Save current position", 19, 32)
     saveBtn.MouseButton1Click:Connect(function()
         local hrp = getHRP()
         if not hrp then return end
@@ -1393,26 +1372,26 @@ do
         end)
     end)
 
-    local goBtn = makeButton(settingsPage, "Teleport to saved position", 21, 32)
+    local goBtn = makeButton(settingsPage, "Teleport to saved position", 20, 32)
     goBtn.MouseButton1Click:Connect(function()
         if not savedPos then return end
         task.spawn(function() tp(savedPos) end)
     end)
 
-    sectionLabel(settingsPage, "Session", 22)
+    sectionLabel(settingsPage, "Session", 21)
 
-    local resetBtn = makeButton(settingsPage, "Reset character", 23, 32)
+    local resetBtn = makeButton(settingsPage, "Reset character", 22, 32)
     resetBtn.MouseButton1Click:Connect(function()
         local hum = getHum()
         if hum then hum.Health = 0 end
     end)
 
-    local rejoinBtn = makeButton(settingsPage, "Rejoin server", 24, 32)
+    local rejoinBtn = makeButton(settingsPage, "Rejoin server", 23, 32)
     rejoinBtn.MouseButton1Click:Connect(function()
         pcall(function() TeleportService:Teleport(game.PlaceId, LP) end)
     end)
 
-    local unloadBtn = makeButton(settingsPage, "Unload script", 25, 32)
+    local unloadBtn = makeButton(settingsPage, "Unload script", 24, 32)
     unloadBtn.MouseButton1Click:Connect(function()
         if noclipConn then noclipConn:Disconnect() end
         if antiAfkConn then antiAfkConn:Disconnect() end
